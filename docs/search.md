@@ -498,6 +498,32 @@ than half the chunks separates nothing — BM25's own IDF crosses zero around
 there, so the ranker already treats it as saying nothing — and it is
 therefore left out of both the total and the count.
 
+### Why the words are not named
+
+`[2/3 words]` says how much landed and never which word did not, so an agent
+asked about "the retry policy and the payment provider" cannot tell whether
+the part it holds is the part it was asked about. Naming the absent words was
+built, measured, and left out.
+
+The sentence read `Not in memory: graduate, degree` after the results. On
+LongMemEval-S, the same 24 questions asked against their own history and
+against the same history with the evidence session removed:
+
+| corpus | without the sentence | with it |
+|---|---|---|
+| history complete | 71 % correct | 67 % |
+| evidence session removed | 88 % abstain | 92 % |
+
+One case in each direction: it buys abstention where the answer is absent and
+pays the same in answers it could have given. The mechanism is visible in the
+transcripts — a note saying "I studied Business Administration" plus a line
+saying *not in memory: graduate* leaves the model reporting that the degree
+is missing. That is a claim about a **word** read as a claim about the
+**fact**, and the softer wording ("No note contains the words …") scored the
+same.
+
+`tools/abstention_eval.py` reproduces both columns.
+
 This is the whole fix for a defect that made the label useless in Spanish.
 It used to read "did anything match at all", so a single `de` in the query
 scored every memory in the corpus and the warning went silent:
