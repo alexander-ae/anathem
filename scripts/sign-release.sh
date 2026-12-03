@@ -116,8 +116,10 @@ bajar() {
   else
     echo "    GitLab rate-limits release downloads. Wait a few minutes and run this again." >&2
   fi
-  echo "    This script fetches through \`glab\` first, which uses the API and is not" >&2
-  echo "    subject to that limit; the fallback you just hit is the public endpoint." >&2
+  echo "    Both paths end at the same public URL: \`glab release download\` asks" >&2
+  echo "    the API for the list of assets and then fetches each one from its" >&2
+  echo "    public link, so the limit applies either way. Nothing here says the" >&2
+  echo "    file is wrong — only that it could not be read back right now." >&2
   return 1
 }
 
@@ -130,10 +132,17 @@ paso "1. Download what the release publishes"
 # has died on it twice mid-release with 429 — once on the fifth file, once on
 # the first. The backoff below tops out at forty seconds across five
 # attempts and the limit takes minutes to clear, so retrying harder was never
-# the answer. `glab` goes through the API, which has its own and far looser
-# limit, and the script already requires it to upload the signatures: using
-# it to fetch as well removes a dependency on the one path that keeps
-# failing.
+# the answer.
+#
+# `glab release download` looks like the way out and is only half of one. It
+# asks the API for the list of assets, and the API has its own and far looser
+# limit, but the file itself is then fetched from the same public link the
+# per-IP limit is attached to. Measured on v1.6.1: `glab` and the direct
+# `curl` both answered 429 within the same minute, and what actually cleared
+# it was a different IP — the signatures were checked from another machine
+# and verified. The `glab` attempt stays because it does save the listing
+# calls; the fallback below it is expected to fail with it when the limit is
+# spent, not because anything is missing from the release.
 #
 # One call brings the whole release, assets and sidecars together, so what
 # step 2 needs is already on disk by the time it runs.
@@ -255,9 +264,9 @@ fi
 ROTOS=0
 SINCOMPROBAR=0
 for f in $PRESENTES; do
-  # Through the API, like steps 1 and 2, and for the reason the comment
-  # above gives: this is the likeliest step in the script to be refused,
-  # because the uploads just before it spend the public endpoint's budget.
+  # The same two attempts as steps 1 and 2, through the API and then the
+  # public link: this is the likeliest step in the script to be refused,
+  # because the uploads just before it spend the download budget.
   # It still DOWNLOADS rather than reading the local copy — what is being
   # checked is what the release serves, not what this script wrote.
   codigo=1
@@ -301,6 +310,8 @@ if [ "$SINCOMPROBAR" -gt 0 ]; then
   echo "      downloads, which is what uploading them spends. Do not sign" >&2
   echo "      again. Wait for the limit to clear and run this script once" >&2
   echo "      more; it skips what is already uploaded and only checks." >&2
+  echo "      To settle it now, download from a machine with another IP:" >&2
+  echo "      the limit is per address, and the files there do verify." >&2
   exit 1
 fi
 
