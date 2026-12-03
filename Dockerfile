@@ -24,5 +24,7 @@ COPY --from=build /src/target/release/mem /usr/local/bin/mem
 
 USER anathem
 VOLUME ["/data"]
-ENTRYPOINT ["mem"]
-CMD ["--db", "/data/mem.db", "serve"]
+# CMD and not ENTRYPOINT: Glama's build spec can override the command, and an
+# ENTRYPOINT would end up prefixed to whatever it sends ("mem /usr/local/bin/mem
+# ... serve"). One full command, replaced as a whole, works in both places.
+CMD ["/usr/local/bin/mem", "--db", "/data/mem.db", "serve"]
