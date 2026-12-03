@@ -504,6 +504,7 @@ two years of notes was false in the direction nobody warns you about.
 - The export format, which is complete enough to rebuild the database elsewhere: [`docs/export-format.md`](docs/export-format.md)
 - Windows: what the operating system forced to change, and why: [`docs/windows.md`](docs/windows.md)
 - Compared with [supermemory](docs/comparison-with-supermemory.md), [Engram](docs/comparison-with-engram.md), [OpenViking](docs/comparison-with-openviking.md) and [Living Brain](docs/comparison-with-livingbrain.md)
+- The [MCP Registry](https://registry.modelcontextprotocol.io) entry, whose ownership the registry checks against this README: `mcp-name: io.github.alexander-ae/anathem`
 - What changed in each version: [`CHANGELOG.md`](CHANGELOG.md)
 - Where the tests run: on the GitHub mirror, through
   [`.github/workflows/test.yml`](.github/workflows/test.yml). GitLab has no
