@@ -179,6 +179,13 @@ The `.sha256` beside each file catches a corrupt download; it cannot catch a
 tampered release, because it travels with the file it describes. That is
 what the signature is for.
 
+## Try it on Glama
+
+[anathem on Glama](https://glama.ai/mcp/servers/alexander-ae/anathem) lists
+the six tools it exposes and its quality score. You can read them there, or
+test the server online with [MCP Inspector](https://glama.ai/mcp/inspector),
+without installing anything first.
+
 ## In thirty seconds
 
 ```bash
