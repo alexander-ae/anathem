@@ -360,7 +360,7 @@ pub fn save_with_topic(
     topic: Option<&str>,
     supersedes: Option<i64>,
 ) -> Result<Saved> {
-    save_with_topic_by(conn, text, project, given_tags, topic, supersedes, None)
+    save_with_topic_impl(conn, text, project, given_tags, topic, supersedes, None, false)
 }
 
 /// Same as `save_with_topic`, recording which agent saved it.
@@ -370,7 +370,11 @@ pub fn save_with_topic(
 /// only the MCP server knows the agent, since it is the only one reading
 /// `clientInfo` from `initialize`. Anything saved from the CLI has no agent,
 /// and that is as it should be.
-#[allow(clippy::too_many_arguments)]
+///
+/// This is also the path a **pinned** memory is safe from: `by_agent` is
+/// true here whatever the agent called itself, so a client that never names
+/// itself with `clientInfo` cannot replace the person's own rule by staying
+/// anonymous.
 pub fn save_with_topic_by(
     conn: &Connection,
     text: &str,
@@ -379,6 +383,20 @@ pub fn save_with_topic_by(
     topic: Option<&str>,
     supersedes: Option<i64>,
     agent: Option<&str>,
+) -> Result<Saved> {
+    save_with_topic_impl(conn, text, project, given_tags, topic, supersedes, agent, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn save_with_topic_impl(
+    conn: &Connection,
+    text: &str,
+    project: &str,
+    given_tags: Vec<String>,
+    topic: Option<&str>,
+    supersedes: Option<i64>,
+    agent: Option<&str>,
+    by_agent: bool,
 ) -> Result<Saved> {
     let topic = topic.map(normalize_topic).transpose()?;
     let tags = if given_tags.is_empty() {
@@ -456,6 +474,26 @@ pub fn save_with_topic_by(
 
     let key_is_new = topic.is_some() && current_one.is_none();
     let goal = explicit_one.or(current_one);
+    // An agent's save may not replace a pinned memory. Pinning is the one
+    // place where a person said "this one outranks whatever the agent will
+    // summarize next" (`maint::pin_checked`), and the agent is the one
+    // summarizing text it read. The terminal keeps both exits, because the
+    // person is the one who pinned it.
+    if by_agent {
+        if let Some((older, _)) = &goal {
+            let pinned: i64 = tx.query_row(
+                "select pinned from memories where id = ?1", [older], |r| r.get(0))?;
+            if pinned != 0 {
+                return Err(BadRequest(format!(
+                    "memory id:{older} is pinned, and a pinned memory is the person's own rule: \
+                     an agent's save cannot replace it. Ask them to lift the pin (`mem unpin \
+                     {older}`) or to replace it from the terminal (`mem save --topic …` or \
+                     `mem supersede`)."
+                ))
+                .into());
+            }
+        }
+    }
     let id = insert_row(&tx, &m, agent)?;
     if let Some((older, _)) = &goal {
         crate::supersede::link(&tx, id, *older)?;
