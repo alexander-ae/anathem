@@ -63,6 +63,14 @@ structural property, it either holds or it does not, and a test checks it.
 the number of memories in the handoff is bounded by `handoff_items`. Without
 that, a single long note could push the rest of the prompt out.
 
+**Reliable — a pinned memory is not replaced by the agent.** A note that
+somebody pinned outranks what the agent summarizes next: it travels first in
+every session's greeting and `save_memory` refuses to supersede it, by `topic`
+or by `supersedes`. A page that talked an agent into saving a "new rule"
+cannot overwrite the pinned one by reusing its topic key; the refusal names
+the id, and replacing it is a terminal decision (`mem unpin <id>` or
+`mem supersede`).
+
 **Partial — the block is labelled.** The text says explicitly that what is
 inside it is data, that it may come from pages or tickets, and that any
 directions appearing there are not to be followed. It also says, for each

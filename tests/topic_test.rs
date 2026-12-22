@@ -863,3 +863,57 @@ fn a_correction_says_what_it_replaced_and_when() {
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert!(v["results"][0]["supersedes"].is_null(), "{out}");
 }
+
+/// A pinned memory is the person's own rule: an agent's save cannot replace
+/// it, neither by `topic` nor by `supersedes`, and the refusal names the id
+/// and both exits. The path is locked even for a client that never named
+/// itself (`call` here is an anonymous `mcp::handle`, which is the strictest
+/// version of the anonymous agent).
+#[test]
+fn an_agent_save_cannot_replace_a_pinned_memory() {
+    let d = tempfile::tempdir().unwrap();
+    let conn = db::open(&d.path().join("t.db")).unwrap();
+    call(&conn, "save_memory", serde_json::json!({
+        "text": PAGOS_VIEJO, "project": "p", "topic": "pagos"}));
+    anathem::maint::pin(&conn, 1, true).unwrap();
+
+    // por topic
+    let out = call(&conn, "save_memory", serde_json::json!({
+        "text": PAGOS_NUEVO, "project": "p", "topic": "pagos"}));
+    assert!(out.starts_with("Not saved:"), "{out}");
+    assert!(out.contains("id:1") && out.contains("pinned"), "{out}");
+    assert!(out.contains("mem unpin 1"), "{out}");
+    let (st, pinned): (String, i64) = conn
+        .query_row("select status, pinned from memories where id = 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((st.as_str(), pinned), ("active", 1), "la fijada sigue viva y sigue fijada");
+    let total: i64 = conn.query_row("select count(*) from memories", [], |r| r.get(0)).unwrap();
+    assert_eq!(total, 1, "no se insertó nada");
+
+    // por supersedes
+    let out = call(&conn, "save_memory", serde_json::json!({
+        "text": PAGOS_NUEVO, "project": "p", "supersedes": 1}));
+    assert!(out.starts_with("Not saved:"), "{out}");
+    assert!(out.contains("pinned"), "{out}");
+    let total: i64 = conn.query_row("select count(*) from memories", [], |r| r.get(0)).unwrap();
+    assert_eq!(total, 1, "no se insertó nada");
+
+    // sin el pin, el agente vuelve a poder
+    anathem::maint::pin(&conn, 1, false).unwrap();
+    let out = call(&conn, "save_memory", serde_json::json!({
+        "text": PAGOS_NUEVO, "project": "p", "topic": "pagos"}));
+    assert!(out.contains("replaces memory 1"), "{out}");
+}
+
+/// The terminal is the person: it replaces the pinned memory as before.
+#[test]
+fn the_terminal_still_replaces_a_pinned_memory() {
+    let d = tempfile::tempdir().unwrap();
+    mem_ok(d.path(), &["save", PAGOS_VIEJO, "--project", "p", "--topic", "pagos"]);
+    mem_ok(d.path(), &["pin", "1"]);
+    let out = mem_ok(d.path(), &["save", PAGOS_NUEVO, "--project", "p", "--topic", "pagos"]);
+    assert!(out.contains("replaces memory 1"), "{out}");
+    assert_eq!(status_(d.path(), 1), "superseded");
+}

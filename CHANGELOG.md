@@ -8,6 +8,24 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 what you would be getting. Memories are never touched by an upgrade: they
 live in the database, not in the binary.
 
+## [Unreleased]
+
+### Changed
+
+- **An agent's `save_memory` can no longer replace a pinned memory.**
+  Pinning is where a person said "this one outranks whatever the agent will
+  summarize next": it rides in every session's greeting ahead of the recent
+  ones, however old it is. Until now nothing stopped the agent from saving
+  over it — the same `topic` key was enough, and the pinned memory was left
+  `superseded` while the new one took the slot unpinned. An agent's save that
+  would replace a pinned memory (by `topic` or by `supersedes`) is now
+  refused, and the refusal names the id and both ways out: `mem unpin <id>`
+  from the terminal, or replacing it there (`mem save --topic …` /
+  `mem supersede`). The terminal keeps replacing it exactly as before, and
+  an agent saving over a memory that is not pinned does not notice. In the
+  live database this would not have refused anything: of 231 supersessions
+  made by an agent, none was of a pinned memory.
+
 ## [1.6.1] - 2026-11-28
 
 ### Added
