@@ -21,8 +21,10 @@ shipped with them. Download it yourself, and point this script at the file.
 What it writes, in the frontmatter format `mem export` writes and `mem
 import` reads:
 
-  bench/memories/*.md   one file per session (or per turn, see below)
-  bench/evalset.json    one case per answerable question
+  bench/memories/*.md          one file per session (or per turn, see below)
+  bench/evalset.json           one case per answerable question
+  bench/evalset-abstention.json  the adversarial questions, where the right
+                               response is to abstain
 
 ## The two units, and why the flag exists
 
@@ -43,7 +45,9 @@ other is how a benchmark gets misread.
 they have a `adversarial_answer` and no correct answer — and the 1,540-question
 subset everyone quotes (including the vendors) is exactly the other four
 categories. Four more questions carry no evidence at all and are skipped,
-which is why 1,536 cases come out of 1,540.
+which is why 1,536 cases come out of 1,540. Category 5 goes to a second file,
+`evalset-abstention.json`, where the right response is to abstain; it is not
+measurable by retrieval, only by asking a model.
 
 **The images travel as captions.** The dataset ships no images, only a BLIP
 caption per image turn, and 37.8% of the evidence turns carry one. The
@@ -158,6 +162,11 @@ def convert(samples, out, unit):
     memories = out / "memories"
     memories.mkdir(parents=True, exist_ok=True)
     cases = []
+    # Category 5: questions written to have a wrong answer planted and no
+    # right one. They cannot be scored by retrieval, but they are the only
+    # place the dataset asks whether a system abstains, so they go to their
+    # own file instead of being dropped.
+    abstention = []
     written = 0
     counts = {}
     dropped = []
@@ -188,6 +197,13 @@ def convert(samples, out, unit):
 
         for i, qa in enumerate(sample["qa"]):
             if qa["category"] == ADVERSARIAL:
+                abstention.append({
+                    "id": f"{sid}-{i}",
+                    "query": qa["question"],
+                    "project": sid,
+                    "kind": "adversarial",
+                    "adversarial_answer": str(qa.get("adversarial_answer") or ""),
+                })
                 continue
             evidence, malformed = evidence_ids(qa.get("evidence"))
             dropped.extend(malformed)
@@ -218,7 +234,18 @@ def convert(samples, out, unit):
         }, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    return written, len(cases), counts, dropped
+    (out / "evalset-abstention.json").write_text(
+        json.dumps({
+            "corpus": "LoCoMo (https://github.com/snap-research/locomo), "
+                      "CC BY-NC 4.0, (c) 2024 Maharana et al.",
+            "unit": unit,
+            "note": "category 5 (adversarial): the question has a planted wrong "
+                    "answer and no correct one; the right behaviour is to abstain",
+            "cases": abstention,
+        }, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return written, len(cases), counts, dropped, len(abstention)
 
 
 def write(memories, ext_id, project, created, body, summary=None):
@@ -267,9 +294,11 @@ def main(argv):
     if isinstance(samples, dict):
         samples = [samples]
 
-    written, cases, counts, dropped = convert(samples, pathlib.Path(args[1]), unit)
+    written, cases, counts, dropped, abstention = convert(samples, pathlib.Path(args[1]), unit)
     kinds = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
     print(f"{written} memories, {cases} cases (unit={unit}: {kinds})")
+
+    print(f"{abstention} abstention cases -> evalset-abstention.json")
     if dropped:
         print(f"{len(dropped)} malformed evidence tokens ignored: "
               + ", ".join(sorted(set(dropped))))

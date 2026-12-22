@@ -38,9 +38,12 @@ for a user.
 
 What it writes:
 
-  bench/memories/*.md   one file per history session, in the frontmatter
-                        format `mem export` writes and `mem import` reads
-  bench/evalset.json    one case per answerable question
+  bench/memories/*.md             one file per history session, in the
+                                  frontmatter format `mem export` writes and
+                                  `mem import` reads
+  bench/evalset.json              one case per answerable question
+  bench/evalset-abstention.json   the `_abs` instances, whose answer is an
+                                  abstention and which retrieval cannot score
 
 Two decisions worth knowing:
 
@@ -141,6 +144,10 @@ def convert(instances, out, distractors=None, inflate=1):
     memories = out / "memories"
     memories.mkdir(parents=True, exist_ok=True)
     cases = []
+    # The `_abs` instances: no evidence exists and the right answer is to say
+    # so. They cannot be scored by retrieval, so they go to their own file
+    # with the dataset's own answer, which already says "you did not mention".
+    abstention = []
     # The pool an inflated haystack draws from: every session of every
     # instance, so a question sees other people's conversations as
     # distractors. Built once because the loop needs it per instance.
@@ -247,6 +254,16 @@ def convert(instances, out, distractors=None, inflate=1):
                 "kind": inst.get("question_type", ""),
             })
 
+        if qid.endswith(ABSTENTION_SUFFIX):
+            abstention.append({
+                "id": qid,
+                "query": inst["question"],
+                "project": qid,
+                "kind": "abstention",
+                "abstention": True,
+                "reference": str(inst.get("answer") or ""),
+            })
+
     (out / "evalset.json").write_text(
         json.dumps({
             "corpus": "LongMemEval (https://github.com/xiaowu0162/LongMemEval), MIT, (c) 2024 Di Wu",
@@ -254,7 +271,16 @@ def convert(instances, out, distractors=None, inflate=1):
         }, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    return len(seen), len(cases), duplicates, conflicts
+    (out / "evalset-abstention.json").write_text(
+        json.dumps({
+            "corpus": "LongMemEval (https://github.com/xiaowu0162/LongMemEval), MIT, (c) 2024 Di Wu",
+            "note": "instances whose id ends in _abs: nothing in the history answers "
+                    "them, and the dataset's answer says so",
+            "cases": abstention,
+        }, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return len(seen), len(cases), duplicates, conflicts, len(abstention)
 
 
 def main(argv):
@@ -323,7 +349,7 @@ def main(argv):
         total = len(instances)
         instances = [instances[(i * total) // questions] for i in range(questions)]
 
-    written, cases, duplicates, conflicts = convert(
+    written, cases, duplicates, conflicts, abstention = convert(
         instances, pathlib.Path(args[1]), distractors, inflate
     )
     if conflicts:
@@ -339,7 +365,8 @@ def main(argv):
     extra = f", {duplicates} duplicate sessions collapsed" if duplicates else ""
     print(
         f"{written} memories, {cases} cases, "
-        f"{skipped} instances skipped (abstention or no evidence){extra}"
+        f"{skipped} instances skipped (abstention or no evidence){extra}; "
+        f"{abstention} abstention cases -> evalset-abstention.json"
     )
     return 0
 
