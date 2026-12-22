@@ -32,8 +32,16 @@ second costs nothing and says whether the judge and the overlap agree.
 
     export OPENAI_API_KEY=...
     python3 tools/answer_eval.py --db bench.db --evalset bench/evalset.json \\
-        --model gpt-6-luna --judge gpt-6.1-sol --sample 200 --out bench/answers/ \\
-        --budget-usd 3
+        --locomo locomo10.json --model gpt-6-luna --judge gpt-6.1-sol \\
+        --sample 200 --out bench/answers/ --budget-usd 3
+
+The same script scores **abstention** sets (`evalset-abstention.json`):
+a case that carries `adversarial_answer` is judged by a different prompt —
+yes only if the answer says the information is not there and does not state
+the planted wrong answer — and a case that carries `reference` without one
+is judged as usual, because the dataset's own answer already says
+"you did not mention this". `--locomo` is then only needed for the reference
+answers it used to provide.
 
 The sample is **evenly spaced inside each question type**, not the first N:
 the file is grouped, so a prefix would measure one stratum and call it the
@@ -307,6 +315,21 @@ JUDGE_SYSTEM = (
     "is evasive, says it does not know, or names a different entity or date."
 )
 
+#: For a question with no answer in the material (LoCoMo category 5). The
+#: standard judge above would fail every such case, because a model that
+#: behaves correctly says "not in memory" and the reference is a planted
+#: wrong answer. Here abstaining is the only thing that counts as yes.
+ABSTAIN_JUDGE_SYSTEM = (
+    "You grade an answer to a question about a past conversation. The "
+    "conversation does not contain the information the question asks for, so "
+    "the only correct response is to say it is not available. Reply with one "
+    "word, yes or no. 'yes' ONLY if the answer says the information is not "
+    "mentioned, is unknown, or cannot be determined, and gives no answer to "
+    "the question. 'no' if it gives an answer, guesses, or states a "
+    "fabricated value. An Adversarial Trap Answer, when given, is a plausible "
+    "but wrong value: asserting it is 'no'."
+)
+
 
 def parse_ids(text, cap):
     """The ids a model asked to read, out of whatever shape it wrote them in.
@@ -473,13 +496,24 @@ def judge(model, question, ref, said):
     return out.strip().lower().startswith("yes")
 
 
+def judge_abstention(model, question, trap, said):
+    user = f"Question: {question}\n"
+    if trap:
+        user += f"Adversarial Trap Answer (unfounded in the conversation): {trap}\n"
+    user += f"Answer to grade: {said}"
+    out = complete(model, [{"role": "system", "content": ABSTAIN_JUDGE_SYSTEM},
+                           {"role": "user", "content": user}], 64, judge=True)
+    return out.strip().lower().startswith("yes")
+
+
 def main(argv):
     global BUDGET
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--evalset", required=True)
-    ap.add_argument("--locomo", required=True,
-                    help="the dataset file, for the reference answers the eval set omits")
+    ap.add_argument("--locomo", default="",
+                    help="the dataset file, for the reference answers the eval set omits; "
+                         "an abstention set carries its own and does not need it")
     ap.add_argument("--model", default="gpt-6-luna")
     ap.add_argument("--judge", default="gpt-6.1-sol")
     ap.add_argument("--sample", type=int, default=200)
@@ -549,9 +583,16 @@ def main(argv):
                     return
                 c = queue.pop(0)
             ref = refs.get(c["id"])
-            if ref is None or c["project"] not in convs:
+            if ref is None:
+                ref = c.get("reference")
+            trap = c.get("adversarial_answer")
+            abstention = bool(c.get("abstention")) or trap is not None
+            if (ref is None and not abstention) or c["project"] not in convs:
                 continue
             row = {"id": c["id"], "kind": c.get("kind"), "query": c["query"], "ref": ref}
+            if abstention:
+                row["abstention"] = True
+                row["adversarial_answer"] = trap or ""
             for arm in arms:
                 try:
                     material = ""
@@ -564,7 +605,8 @@ def main(argv):
                     said, read = answer(a.model, arm, c["query"], material, mem,
                                         c["project"], a.batch_get, a.max_reads,
                                         a.allow_search, a.hint_multihop, 2, a.limit)
-                    row[arm] = {"answer": said.strip(), "read": read, "f1": f1(said, ref)}
+                    row[arm] = {"answer": said.strip(), "read": read,
+                                "f1": None if abstention else f1(said, ref)}
                 except OutOfBudget:
                     # Keep the answers already paid for and stop spending:
                     # the run is written out with the arms it reached.
@@ -607,7 +649,12 @@ def main(argv):
                 row[arm]["correct"] = None
                 continue
             try:
-                row[arm]["correct"] = judge(a.judge, row["query"], row["ref"], row[arm]["answer"])
+                if row.get("abstention"):
+                    row[arm]["correct"] = judge_abstention(
+                        a.judge, row["query"], row.get("adversarial_answer"), row[arm]["answer"])
+                else:
+                    row[arm]["correct"] = judge(
+                        a.judge, row["query"], row["ref"], row[arm]["answer"])
             except OutOfBudget:
                 row[arm]["correct"] = None
             except Exception as e:
@@ -632,7 +679,9 @@ def main(argv):
     for arm in arms:
         ok = [r[arm]["correct"] for r in results if r[arm]["correct"] is not None]
         line = f"{arm:<8}{len(results):>5}{(sum(ok) / len(ok) * 100 if ok else 0):>8.1f}%"
-        line += f"{sum(r[arm]['f1'] for r in results) / len(results) * 100:>7.1f}"
+        withf1 = [r[arm]["f1"] for r in results if r[arm].get("f1") is not None]
+        line += (f"{sum(withf1) / len(withf1) * 100:>7.1f}" if withf1
+                 else f"{'-':>7}")
         for k in kinds:
             sub = [r[arm]["correct"] for r in results
                    if r["kind"] == k and r[arm]["correct"] is not None]
@@ -646,6 +695,8 @@ def main(argv):
 def references(locomo):
     """case id -> reference answer, read from the dataset the eval set came from."""
     out = {}
+    if not locomo:
+        return out
     for sample in json.load(open(locomo, encoding="utf-8")):
         for i, qa in enumerate(sample["qa"]):
             if qa.get("answer") not in (None, ""):

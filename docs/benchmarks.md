@@ -476,7 +476,8 @@ against them, and the evidence marked **per turn** (`D12:3`) rather than per
 session. Its questions are split into multi-hop (282), temporal (321),
 open-domain (92) and single-hop (841) — the same 1,540-question, four-category
 subset the vendors quote, since its fifth category is adversarial and has no
-correct answer.
+correct answer. That fifth category is measured on its own in *The questions
+with no answer* below.
 
 **Its licence is stricter than LongMemEval's: CC BY-NC 4.0.** The figures here
 can be published with attribution; the corpus cannot travel with them. Nothing
@@ -726,6 +727,65 @@ most three bodies, which is a choice of the harness and not of the binary; and
 the judge is a model, with a model's opinion of what "the same thing" means.
 Token F1 is printed next to it for that reason, and the two agree in ordering
 in every table above.
+
+## The questions with no answer
+
+Every table above is scored on questions that have an answer. Both corpora
+also carry questions that do not, and those had never been measured: LoCoMo's
+446 adversarial questions (category 5, outside the 1,536 four-category subset
+quoted everywhere, including here) and LongMemEval-S's 30 `_abs` instances,
+the ones the converter lists as "skipped (abstention or no evidence)".
+`tools/locomo_to_memories.py` and `tools/longmemeval_to_memories.py` now write
+an `evalset-abstention.json` beside `evalset.json`: category 5 with its
+planted `adversarial_answer`, and the `_abs` instances with the dataset's own
+answer ("You did not mention this information…").
+
+### What the search returns
+
+`tools/abstention_scan.py` asks those queries of the same databases.
+
+| set | queries | any candidate with a matched word | top-1 matched | every candidate `[no word match]` | returned nothing | candidates, median |
+|---|---:|---:|---:|---:|---:|---:|
+| LoCoMo Cat 5, bm25 | 446 | 100.0 % | 100.0 % | 0 % | 0 % | 7 |
+| LoCoMo Cat 5, with the pack | 446 | 100.0 % | 100.0 % | 0 % | 0 % | 7 |
+| LongMemEval-S `_abs`, bm25 | 30 | 100.0 % | 100.0 % | 0 % | 0 % | 4 |
+
+**Every abstention query already has lexical candidates.** The gate the issue
+proposed to test — return nothing when no candidate has a lexical match —
+would never fire on either set: an adversarial question is written from the
+conversation's own vocabulary, so the words are there and what is missing is
+the fact (an example: `[6/8 words]` on the right session for "What did
+Caroline realize after her charity race?"). No gate was built; the label
+`[no word match]` is not what decides these questions.
+
+### What the model answers
+
+`tools/answer_eval.py` with an abstention judge (yes only if the answer says
+the information is not there and does not state the trap), `deepseek-chat`
+answering and judging:
+
+| arm | LoCoMo Cat 5, bm25 | LoCoMo Cat 5, with the pack | LongMemEval-S `_abs` (30) |
+|---|---:|---:|---:|
+| `cards` (excerpts only) | **83.6 %** | **83.2 %** | **96.7 %** |
+| `agent` (may open bodies) | 74.0 % | 69.7 % | 93.3 % |
+
+Those are abstention rates: the share of these questions answered with a
+refusal instead of a fabricated answer.
+
+- **The `agent` row includes replies that are a body request, not an answer.**
+  The simulated protocol asks for ids as a JSON array and the model often
+  writes `[{"id": 14}]` or `[id:2]`; the harness does not parse those and
+  scores them as non-abstentions. They are 59 of the 446 bm25 cases (12 of
+  them judged as abstention anyway) and 71 with the pack (11). Excluding
+  replies that were requests, the rate is 82.2 % (bm25), 80.0 % (pack) and
+  100 % for `_abs` (28/28) — the same picture as `cards`.
+- **The pack moves nothing here**: 83.6 vs 83.2 and 74.0 vs 69.7.
+- **One cheap model answers and judges**, as in the tables above; the judge's
+  opinion is the whole metric here, so it certifies behaviour only loosely.
+
+The failure on these questions is not "nothing found" — that never happens —
+it is answering from topical evidence when the question is a trap. Opening
+bodies did not fix it; `cards` is the arm that abstains most.
 
 ## Against published numbers
 

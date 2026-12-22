@@ -407,3 +407,24 @@ fn a_distractor_fraction_outside_zero_to_one_is_refused() {
         .unwrap();
     assert!(!out.status.success(), "an out-of-range fraction cannot pass silently");
 }
+
+/// The `_abs` instances are not answerable, so they are not in `evalset.json`
+/// — and they are not dropped either: they go to their own file with the
+/// dataset's answer, which is what the abstention measurement scores.
+#[test]
+fn the_abstention_instances_go_to_their_own_file() {
+    let Some(py) = python() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    run_converter(&py, dir.path());
+
+    let raw = std::fs::read_to_string(dir.path().join("out/evalset-abstention.json")).unwrap();
+    let set: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let cases = set["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 1, "only the _abs instance is an abstention case");
+    let c = &cases[0];
+    assert_eq!(c["id"], "gpt4_xyz_abs");
+    assert_eq!(c["query"], "Which laptop did I buy?");
+    assert_eq!(c["abstention"], true);
+    assert_eq!(c["reference"], "abstention");
+    assert!(c.get("expect_docs").is_none(), "there is nothing to retrieve: {c}");
+}
